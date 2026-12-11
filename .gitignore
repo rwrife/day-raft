@@ -17,6 +17,7 @@ Thumbs.db
 
 # Test / coverage artifacts
 coverage/
+.worktrees/
 
 # Local signing material (never commit)
 *.p8
