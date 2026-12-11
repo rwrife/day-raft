@@ -99,42 +99,45 @@ void main() {
     expect((await store.snapshot()).places, isEmpty);
   });
 
-  test('travel memories keep direction and mode distinct and persist', () async {
-    await store.savePlace('a', 'Harbor');
-    await store.savePlace('b', 'Museum');
-    const walk = LegMemoryKey(
-      fromPlaceId: 'a',
-      toPlaceId: 'b',
-      mode: TravelMode.walk,
-    );
-    const car = LegMemoryKey(
-      fromPlaceId: 'a',
-      toPlaceId: 'b',
-      mode: TravelMode.car,
-    );
-    const reverse = LegMemoryKey(
-      fromPlaceId: 'b',
-      toPlaceId: 'a',
-      mode: TravelMode.walk,
-    );
-    await store.saveLegMemory(walk, 25);
-    await store.saveLegMemory(car, 10);
-    await store.saveLegMemory(reverse, 31);
+  test(
+    'travel memories keep direction and mode distinct and persist',
+    () async {
+      await store.savePlace('a', 'Harbor');
+      await store.savePlace('b', 'Museum');
+      const walk = LegMemoryKey(
+        fromPlaceId: 'a',
+        toPlaceId: 'b',
+        mode: TravelMode.walk,
+      );
+      const car = LegMemoryKey(
+        fromPlaceId: 'a',
+        toPlaceId: 'b',
+        mode: TravelMode.car,
+      );
+      const reverse = LegMemoryKey(
+        fromPlaceId: 'b',
+        toPlaceId: 'a',
+        mode: TravelMode.walk,
+      );
+      await store.saveLegMemory(walk, 25);
+      await store.saveLegMemory(car, 10);
+      await store.saveLegMemory(reverse, 31);
 
-    final path = '${tempDir.path}${Platform.pathSeparator}test.db';
-    await store.close();
-    final reopened = await TripStore.openAt(databaseFactoryFfi, path);
-    store = reopened;
-    expect(await reopened.legMemory(walk), 25);
-    expect(await reopened.legMemory(car), 10);
-    expect(await reopened.legMemory(reverse), 31);
-    final backup = TripSnapshot.parse(
-      (await reopened.snapshot()).exportJson(),
-    );
-    expect(backup.legMemories[walk], 25);
-    expect(backup.legMemories[car], 10);
-    expect(backup.legMemories[reverse], 31);
-  });
+      final path = '${tempDir.path}${Platform.pathSeparator}test.db';
+      await store.close();
+      final reopened = await TripStore.openAt(databaseFactoryFfi, path);
+      store = reopened;
+      expect(await reopened.legMemory(walk), 25);
+      expect(await reopened.legMemory(car), 10);
+      expect(await reopened.legMemory(reverse), 31);
+      final backup = TripSnapshot.parse(
+        (await reopened.snapshot()).exportJson(),
+      );
+      expect(backup.legMemories[walk], 25);
+      expect(backup.legMemories[car], 10);
+      expect(backup.legMemories[reverse], 31);
+    },
+  );
 
   test('deleting a saved place removes associated travel memories', () async {
     await store.savePlace('a', 'Harbor');
@@ -292,50 +295,41 @@ void main() {
     expect(after.places.length, before.places.length);
   });
 
-  test(
-    'import replace clears prior state; import merge preserves local on collision',
-    () async {
-      await store.saveTrip('shared-id', sampleTrip());
-      await store.savePlace('shared-p', 'Old Place');
-      await store.savePlace('local-only', 'Stays On Merge');
+  test('import replace clears prior state; import merge preserves local on collision', () async {
+    await store.saveTrip('shared-id', sampleTrip());
+    await store.savePlace('shared-p', 'Old Place');
+    await store.savePlace('local-only', 'Stays On Merge');
 
-      final incomingTrip = Trip(
-        start: DateTime.utc(2026, 10, 25, 8, 0),
-        end: DateTime.utc(2026, 10, 25, 12, 0),
-        stops: [const Stop(name: 'New Destination', dwellMinutes: 45)],
-      );
-      final incoming = TripSnapshot(
-        {'shared-id': incomingTrip, 'new-id': incomingTrip},
-        {'shared-p': 'Incoming Place', 'incoming-only': 'New Place'},
-      );
+    final incomingTrip = Trip(
+      start: DateTime.utc(2026, 10, 25, 8, 0),
+      end: DateTime.utc(2026, 10, 25, 12, 0),
+      stops: [const Stop(name: 'New Destination', dwellMinutes: 45)],
+    );
+    final incoming = TripSnapshot(
+      {'shared-id': incomingTrip, 'new-id': incomingTrip},
+      {'shared-p': 'Incoming Place', 'incoming-only': 'New Place'},
+    );
 
-      // Merge: preserve local collisions
-      await store.import(incoming, replace: false);
-      var current = await store.snapshot();
-      expect(current.places['shared-p'], 'Old Place'); // collision preserved
-      expect(current.places['local-only'], 'Stays On Merge');
-      expect(
-        current.places['incoming-only'],
-        'New Place',
-      ); // new place inserted
-      expect(
-        current.trips['shared-id']!.stops.first.name,
-        'Pike Place',
-      ); // kept
-      expect(
-        current.trips['new-id']!.stops.first.name,
-        'New Destination',
-      ); // added
+    // Merge: preserve local collisions
+    await store.import(incoming, replace: false);
+    var current = await store.snapshot();
+    expect(current.places['shared-p'], 'Old Place'); // collision preserved
+    expect(current.places['local-only'], 'Stays On Merge');
+    expect(current.places['incoming-only'], 'New Place'); // new place inserted
+    expect(current.trips['shared-id']!.stops.first.name, 'Pike Place'); // kept
+    expect(
+      current.trips['new-id']!.stops.first.name,
+      'New Destination',
+    ); // added
 
-      // Replace: wipes previous local data completely
-      await store.import(incoming, replace: true);
-      current = await store.snapshot();
-      expect(current.places['local-only'], isNull); // wiped
-      expect(current.places['shared-p'], 'Incoming Place'); // replaced
-      expect(current.places['incoming-only'], 'New Place');
-      expect(current.trips['shared-id']!.stops.first.name, 'New Destination');
-    },
-  );
+    // Replace: wipes previous local data completely
+    await store.import(incoming, replace: true);
+    current = await store.snapshot();
+    expect(current.places['local-only'], isNull); // wiped
+    expect(current.places['shared-p'], 'Incoming Place'); // replaced
+    expect(current.places['incoming-only'], 'New Place');
+    expect(current.trips['shared-id']!.stops.first.name, 'New Destination');
+  });
 
   test('v1 database migrates forward without losing rows', () async {
     final path = '${tempDir.path}${Platform.pathSeparator}fixture.db';
@@ -388,27 +382,30 @@ void main() {
     await again.close();
   });
 
-  test('current schema refuses to open a database from a newer schema', () async {
-    final path = '${tempDir.path}${Platform.pathSeparator}future.db';
-    final newer = await TripStore.openAt(
-      databaseFactoryFfi,
-      path,
-      version: TripStore.schemaVersion + 1,
-    );
-    await newer.savePlace('p1', 'Kept');
-    await newer.close();
+  test(
+    'current schema refuses to open a database from a newer schema',
+    () async {
+      final path = '${tempDir.path}${Platform.pathSeparator}future.db';
+      final newer = await TripStore.openAt(
+        databaseFactoryFfi,
+        path,
+        version: TripStore.schemaVersion + 1,
+      );
+      await newer.savePlace('p1', 'Kept');
+      await newer.close();
 
-    // Production open must abort instead of downgrading or wiping.
-    await expectLater(
-      TripStore.openAt(databaseFactoryFfi, path),
-      throwsStateError,
-    );
-    final data = await TripStore.openAt(
-      databaseFactoryFfi,
-      path,
-      version: TripStore.schemaVersion + 1,
-    );
-    expect((await data.snapshot()).places['p1'], 'Kept');
-    await data.close();
-  });
+      // Production open must abort instead of downgrading or wiping.
+      await expectLater(
+        TripStore.openAt(databaseFactoryFfi, path),
+        throwsStateError,
+      );
+      final data = await TripStore.openAt(
+        databaseFactoryFfi,
+        path,
+        version: TripStore.schemaVersion + 1,
+      );
+      expect((await data.snapshot()).places['p1'], 'Kept');
+      await data.close();
+    },
+  );
 }

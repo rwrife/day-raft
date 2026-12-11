@@ -100,13 +100,12 @@ class TripStore {
     }
     final memories = <LegMemoryKey, int>{};
     for (final row in await executor.query('leg_memories')) {
-      memories[
-        LegMemoryKey(
-          fromPlaceId: row['from_place_id']! as String,
-          toPlaceId: row['to_place_id']! as String,
-          mode: TravelMode.values.byName(row['mode']! as String),
-        )
-      ] = row['minutes']! as int;
+      memories[LegMemoryKey(
+            fromPlaceId: row['from_place_id']! as String,
+            toPlaceId: row['to_place_id']! as String,
+            mode: TravelMode.values.byName(row['mode']! as String),
+          )] =
+          row['minutes']! as int;
     }
     return TripSnapshot(trips, places, memories);
   }
@@ -162,19 +161,17 @@ class TripStore {
     _id(key.fromPlaceId);
     _id(key.toPlaceId);
     if (minutes < 0 || minutes > 100000) {
-      throw const FormatException('Travel minutes must be between 0 and 100000');
+      throw const FormatException(
+        'Travel minutes must be between 0 and 100000',
+      );
     }
     await db.transaction((txn) async {
-      await txn.insert(
-        'leg_memories',
-        {
-          'from_place_id': key.fromPlaceId,
-          'to_place_id': key.toPlaceId,
-          'mode': key.mode.name,
-          'minutes': minutes,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      await txn.insert('leg_memories', {
+        'from_place_id': key.fromPlaceId,
+        'to_place_id': key.toPlaceId,
+        'mode': key.mode.name,
+        'minutes': minutes,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
       await _assertExportable(txn);
     });
   }
@@ -277,10 +274,9 @@ class TripSnapshot {
     Map<String, Trip> trips,
     Map<String, String> places, [
     Map<LegMemoryKey, int> legMemories = const {},
-  ])
-    : trips = Map.unmodifiable(trips),
-      places = Map.unmodifiable(places),
-      legMemories = Map.unmodifiable(legMemories) {
+  ]) : trips = Map.unmodifiable(trips),
+       places = Map.unmodifiable(places),
+       legMemories = Map.unmodifiable(legMemories) {
     for (final entry in trips.entries) {
       _id(entry.key);
       const ScheduleEngine().calculate(entry.value);
@@ -299,7 +295,9 @@ class TripSnapshot {
       }
       if (!places.containsKey(entry.key.fromPlaceId) ||
           !places.containsKey(entry.key.toPlaceId)) {
-        throw const FormatException('Remembered travel time needs saved places');
+        throw const FormatException(
+          'Remembered travel time needs saved places',
+        );
       }
     }
   }
