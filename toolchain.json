@@ -12,7 +12,7 @@
   "tablet_support": "enabled",
   "ux_strategy": "A-platform-native-adaptive",
   "primary_ci_release_target": "windows-latest",
-  "mobile_ci": "flutter build apk --debug in pinned Linux Flutter Docker; iOS compile on macOS runner later",
+  "mobile_ci": "flutter build apk --debug on pinned Linux Flutter; flutter build ios --no-codesign on macos-latest",
   "icon": "AppStore/icon.png (1024x1024 RGB, OpenAI Images gpt-image-2.5-flare via spark-media, 2026-10-21)",
   "network_policy": "none - app performs no network requests"
 }

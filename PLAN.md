@@ -39,7 +39,7 @@ toolchain.json   # pinned toolchain + identifier contract
 
 ## Milestones (dependency order)
 
-1. **Skeleton + CI** — `flutter create` with windows/android/ios enabled, pinned `toolchain.json`, CI: `windows-latest` (format, analyze, test, `flutter build windows --release`) + Android debug APK lane; identifiers set to `com.infinityball.dayraft`.
+1. **Skeleton + CI** — `flutter create` with windows/android/ios enabled, pinned `toolchain.json`, CI: Windows format/analyze/test/release build, Android debug APK, and unsigned iOS compile on macOS; identifiers set to `com.infinityball.dayraft`.
 2. **Domain + persistence** — `ScheduleEngine` + repository with unit tests (pure Dart, no UI).
 3. **Core workflow** — trip list, plan editor, timeline with verdict; keyboard-complete on Windows.
 4. **Art/branding** — `AppStore/icon.png` (generated via spark-media OpenAI Images, already committed) wired into Windows `.ico` runner resource, Android launcher icons, iOS asset catalog via flutter_launcher_icons; `AppStore/description.txt` kept accurate.
@@ -54,12 +54,12 @@ toolchain.json   # pinned toolchain + identifier contract
 - Widget tests with `debugDefaultTargetPlatformOverride` for iOS/android/windows idioms.
 - Golden/screenshot tests of key screens per `TargetPlatform` to prove platform-authentic look.
 - Accessibility:Semantics labels, scalable text up to AX sizes, full-keyboard navigation test on the Windows shell, contrast checks.
-- CI gates: `dart format --set-exit-if-changed`, `flutter analyze`, `flutter test`, Windows release build, Android debug APK.
+- CI gates: `dart format --set-exit-if-changed`, `flutter analyze`, `flutter test`, Windows release build, Android debug APK, and `flutter build ios --no-codesign` on macOS.
 
 ## Packaging / distribution
 
 - Primary: GitHub release on `v*` with zipped Windows portable build (MSIX later if wanted).
-- Mobile: keep `flutter build apk --debug` green in CI; TestFlight via ASC secrets and Play are opt-in milestones. Store copy lives in `AppStore/description.txt` and must match implemented features before any submission.
+- Mobile: keep `flutter build apk --debug` and unsigned iOS compile green in CI; TestFlight via ASC secrets and Play are opt-in milestones. Store copy lives in `AppStore/description.txt` and must match implemented features before any submission.
 
 ## Privacy and data
 
