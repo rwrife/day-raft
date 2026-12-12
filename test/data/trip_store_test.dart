@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:day_raft/data/backup_files.dart';
@@ -48,6 +49,14 @@ void main() {
           await db.execute(
             'CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
           );
+          await db.execute(
+            'CREATE TABLE leg_memories ('
+            'from_place_id TEXT NOT NULL, '
+            'to_place_id TEXT NOT NULL, '
+            'mode TEXT NOT NULL, '
+            'minutes INTEGER NOT NULL, '
+            'PRIMARY KEY (from_place_id, to_place_id, mode))',
+          );
         },
       ),
     );
@@ -88,6 +97,61 @@ void main() {
     await store.deletePlace('place-1');
     expect((await store.snapshot()).trips, isEmpty);
     expect((await store.snapshot()).places, isEmpty);
+  });
+
+  test(
+    'travel memories keep direction and mode distinct and persist',
+    () async {
+      await store.savePlace('a', 'Harbor');
+      await store.savePlace('b', 'Museum');
+      const walk = LegMemoryKey(
+        fromPlaceId: 'a',
+        toPlaceId: 'b',
+        mode: TravelMode.walk,
+      );
+      const car = LegMemoryKey(
+        fromPlaceId: 'a',
+        toPlaceId: 'b',
+        mode: TravelMode.car,
+      );
+      const reverse = LegMemoryKey(
+        fromPlaceId: 'b',
+        toPlaceId: 'a',
+        mode: TravelMode.walk,
+      );
+      await store.saveLegMemory(walk, 25);
+      await store.saveLegMemory(car, 10);
+      await store.saveLegMemory(reverse, 31);
+
+      final path = '${tempDir.path}${Platform.pathSeparator}test.db';
+      await store.close();
+      final reopened = await TripStore.openAt(databaseFactoryFfi, path);
+      store = reopened;
+      expect(await reopened.legMemory(walk), 25);
+      expect(await reopened.legMemory(car), 10);
+      expect(await reopened.legMemory(reverse), 31);
+      final backup = TripSnapshot.parse(
+        (await reopened.snapshot()).exportJson(),
+      );
+      expect(backup.legMemories[walk], 25);
+      expect(backup.legMemories[car], 10);
+      expect(backup.legMemories[reverse], 31);
+    },
+  );
+
+  test('deleting a saved place removes associated travel memories', () async {
+    await store.savePlace('a', 'Harbor');
+    await store.savePlace('b', 'Museum');
+    const key = LegMemoryKey(
+      fromPlaceId: 'a',
+      toPlaceId: 'b',
+      mode: TravelMode.walk,
+    );
+    await store.saveLegMemory(key, 25);
+
+    await store.deletePlace('a');
+
+    expect((await store.snapshot()).legMemories, isEmpty);
   });
 
   test('mutations keep every permitted state exportable', () async {
@@ -276,63 +340,81 @@ void main() {
     },
   );
 
-  test('v1 fixture migrates forward without losing rows', () async {
+  test('v1 database migrates forward without losing rows', () async {
     final path = '${tempDir.path}${Platform.pathSeparator}fixture.db';
-    final v1 = await TripStore.openAt(databaseFactoryFfi, path);
-    await v1.savePlace('p1', 'Kept');
-    await v1.saveTrip('t1', sampleTrip());
-    await v1.close();
-
-    final v2 = await TripStore.openAt(
-      databaseFactoryFfi,
+    final v1db = await databaseFactoryFfi.openDatabase(
       path,
-      version: 2,
-      steps: {2: (db) => db.execute('ALTER TABLE places ADD COLUMN note TEXT')},
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) async {
+          await db.execute(
+            'CREATE TABLE trips (id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+          );
+          await db.execute(
+            'CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+          );
+        },
+      ),
     );
+    await v1db.insert('places', {'id': 'p1', 'name': 'Kept'});
+    await v1db.insert('trips', {
+      'id': 't1',
+      'payload': jsonEncode(encodeTrip(sampleTrip())),
+    });
+    await v1db.close();
+
+    final v2 = await TripStore.openAt(databaseFactoryFfi, path);
     final snap = await v2.snapshot();
     expect(snap.places['p1'], 'Kept');
     expect(snap.trips['t1']!.stops.length, 2);
-    expect(await v2.db.getVersion(), 2);
+    expect(await v2.db.getVersion(), TripStore.schemaVersion);
+    expect(snap.legMemories, isEmpty);
     await v2.close();
 
-    // Missing step fails and leaves the file untouched at v2.
+    // Missing step fails and leaves the file untouched at the current version.
     await expectLater(
-      TripStore.openAt(databaseFactoryFfi, path, version: 3, steps: {}),
+      TripStore.openAt(
+        databaseFactoryFfi,
+        path,
+        version: TripStore.schemaVersion + 1,
+        steps: {},
+      ),
       throwsStateError,
     );
     final again = await TripStore.openAt(
       databaseFactoryFfi,
       path,
-      version: 2,
+      version: TripStore.schemaVersion,
       steps: {},
     );
     expect((await again.snapshot()).places['p1'], 'Kept');
     await again.close();
   });
 
-  test('schema v1 refuses to open a database from a newer schema', () async {
-    final path = '${tempDir.path}${Platform.pathSeparator}future.db';
-    final newer = await TripStore.openAt(
-      databaseFactoryFfi,
-      path,
-      version: 2,
-      steps: {2: (db) => db.execute('ALTER TABLE places ADD COLUMN note TEXT')},
-    );
-    await newer.savePlace('p1', 'Kept');
-    await newer.close();
+  test(
+    'current schema refuses to open a database from a newer schema',
+    () async {
+      final path = '${tempDir.path}${Platform.pathSeparator}future.db';
+      final newer = await TripStore.openAt(
+        databaseFactoryFfi,
+        path,
+        version: TripStore.schemaVersion + 1,
+      );
+      await newer.savePlace('p1', 'Kept');
+      await newer.close();
 
-    // Production open (schema v1) must abort instead of downgrading or wiping.
-    await expectLater(
-      TripStore.openAt(databaseFactoryFfi, path),
-      throwsStateError,
-    );
-    final data = await TripStore.openAt(
-      databaseFactoryFfi,
-      path,
-      version: 2,
-      steps: {2: (db) => db.execute('ALTER TABLE places ADD COLUMN note TEXT')},
-    );
-    expect((await data.snapshot()).places['p1'], 'Kept');
-    await data.close();
-  });
+      // Production open must abort instead of downgrading or wiping.
+      await expectLater(
+        TripStore.openAt(databaseFactoryFfi, path),
+        throwsStateError,
+      );
+      final data = await TripStore.openAt(
+        databaseFactoryFfi,
+        path,
+        version: TripStore.schemaVersion + 1,
+      );
+      expect((await data.snapshot()).places['p1'], 'Kept');
+      await data.close();
+    },
+  );
 }

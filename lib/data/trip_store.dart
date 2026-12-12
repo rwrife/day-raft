@@ -12,7 +12,7 @@ import 'package:flutter/foundation.dart';
 class TripStore {
   TripStore(this.db, {this.maxEntries = TripSnapshot.maxEntries});
   final Database db;
-  static const schemaVersion = 1;
+  static const schemaVersion = 2;
 
   /// Per-collection cap shared by import, mutation and export so any stored
   /// state is guaranteed to have a parseable export. Lowerable in tests.
@@ -32,8 +32,18 @@ class TripStore {
 
   /// Forward migrations keyed by the version they produce. Step N runs when
   /// upgrading from N-1; a missing step aborts the open without changing data.
-  // ponytail: no steps yet (schema v1); add `2: (db) async {...}` when bumping.
-  static const Map<int, Future<void> Function(Database)> migrations = {};
+  static const Map<int, Future<void> Function(Database)> migrations = {
+    2: _createLegMemoryTable,
+  };
+
+  static Future<void> _createLegMemoryTable(Database db) => db.execute(
+    'CREATE TABLE leg_memories ('
+    'from_place_id TEXT NOT NULL, '
+    'to_place_id TEXT NOT NULL, '
+    'mode TEXT NOT NULL, '
+    'minutes INTEGER NOT NULL, '
+    'PRIMARY KEY (from_place_id, to_place_id, mode))',
+  );
 
   static Future<TripStore> openAt(
     DatabaseFactory factory,
@@ -54,6 +64,7 @@ class TripStore {
             await db.execute(
               'CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
             );
+            if (v >= 2) await migrations[2]!(db);
           },
           onUpgrade: (db, from, to) async {
             for (var next = from + 1; next <= to; next++) {
@@ -87,7 +98,16 @@ class TripStore {
     for (final row in await executor.query('places')) {
       places[row['id']! as String] = row['name']! as String;
     }
-    return TripSnapshot(trips, places);
+    final memories = <LegMemoryKey, int>{};
+    for (final row in await executor.query('leg_memories')) {
+      memories[LegMemoryKey(
+            fromPlaceId: row['from_place_id']! as String,
+            toPlaceId: row['to_place_id']! as String,
+            mode: TravelMode.values.byName(row['mode']! as String),
+          )] =
+          row['minutes']! as int;
+    }
+    return TripSnapshot(trips, places, memories);
   }
 
   Future<void> _assertExportable(DatabaseExecutor txn) async {
@@ -126,15 +146,54 @@ class TripStore {
   }
 
   Future<void> deletePlace(String id) async {
-    await db.transaction(
-      (txn) async => txn.delete('places', where: 'id = ?', whereArgs: [id]),
+    _id(id);
+    await db.transaction((txn) async {
+      await txn.delete(
+        'leg_memories',
+        where: 'from_place_id = ? OR to_place_id = ?',
+        whereArgs: [id, id],
+      );
+      await txn.delete('places', where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  Future<void> saveLegMemory(LegMemoryKey key, int minutes) async {
+    _id(key.fromPlaceId);
+    _id(key.toPlaceId);
+    if (minutes < 0 || minutes > 100000) {
+      throw const FormatException(
+        'Travel minutes must be between 0 and 100000',
+      );
+    }
+    await db.transaction((txn) async {
+      await txn.insert('leg_memories', {
+        'from_place_id': key.fromPlaceId,
+        'to_place_id': key.toPlaceId,
+        'mode': key.mode.name,
+        'minutes': minutes,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await _assertExportable(txn);
+    });
+  }
+
+  Future<int?> legMemory(LegMemoryKey key) async {
+    _id(key.fromPlaceId);
+    _id(key.toPlaceId);
+    final rows = await db.query(
+      'leg_memories',
+      columns: ['minutes'],
+      where: 'from_place_id = ? AND to_place_id = ? AND mode = ?',
+      whereArgs: [key.fromPlaceId, key.toPlaceId, key.mode.name],
+      limit: 1,
     );
+    return rows.isEmpty ? null : rows.single['minutes']! as int;
   }
 
   Future<void> wipe() async {
     await db.transaction((txn) async {
       await txn.delete('trips');
       await txn.delete('places');
+      await txn.delete('leg_memories');
     });
   }
 
@@ -143,11 +202,13 @@ class TripStore {
     await db.transaction((txn) async {
       if (replace) {
         if (incoming.trips.length > maxEntries ||
-            incoming.places.length > maxEntries) {
+            incoming.places.length > maxEntries ||
+            incoming.legMemories.length > maxEntries) {
           throw const FormatException('Import exceeds entry limit');
         }
         await txn.delete('trips');
         await txn.delete('places');
+        await txn.delete('leg_memories');
       }
       for (final entry in incoming.trips.entries) {
         await txn.insert(
@@ -167,15 +228,55 @@ class TripStore {
               : ConflictAlgorithm.ignore,
         );
       }
+      for (final entry in incoming.legMemories.entries) {
+        await txn.insert(
+          'leg_memories',
+          {
+            'from_place_id': entry.key.fromPlaceId,
+            'to_place_id': entry.key.toPlaceId,
+            'mode': entry.key.mode.name,
+            'minutes': entry.value,
+          },
+          conflictAlgorithm: replace
+              ? ConflictAlgorithm.replace
+              : ConflictAlgorithm.ignore,
+        );
+      }
       await _assertExportable(txn);
     });
   }
 }
 
+class LegMemoryKey {
+  const LegMemoryKey({
+    required this.fromPlaceId,
+    required this.toPlaceId,
+    required this.mode,
+  });
+
+  final String fromPlaceId;
+  final String toPlaceId;
+  final TravelMode mode;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LegMemoryKey &&
+      other.fromPlaceId == fromPlaceId &&
+      other.toPlaceId == toPlaceId &&
+      other.mode == mode;
+
+  @override
+  int get hashCode => Object.hash(fromPlaceId, toPlaceId, mode);
+}
+
 class TripSnapshot {
-  TripSnapshot(Map<String, Trip> trips, Map<String, String> places)
-    : trips = Map.unmodifiable(trips),
-      places = Map.unmodifiable(places) {
+  TripSnapshot(
+    Map<String, Trip> trips,
+    Map<String, String> places, [
+    Map<LegMemoryKey, int> legMemories = const {},
+  ]) : trips = Map.unmodifiable(trips),
+       places = Map.unmodifiable(places),
+       legMemories = Map.unmodifiable(legMemories) {
     for (final entry in trips.entries) {
       _id(entry.key);
       const ScheduleEngine().calculate(entry.value);
@@ -186,23 +287,49 @@ class TripSnapshot {
         throw const FormatException('Empty place name');
       }
     }
+    for (final entry in legMemories.entries) {
+      _id(entry.key.fromPlaceId);
+      _id(entry.key.toPlaceId);
+      if (entry.value < 0 || entry.value > 100000) {
+        throw const FormatException('Invalid remembered travel minutes');
+      }
+      if (!places.containsKey(entry.key.fromPlaceId) ||
+          !places.containsKey(entry.key.toPlaceId)) {
+        throw const FormatException(
+          'Remembered travel time needs saved places',
+        );
+      }
+    }
   }
   final Map<String, Trip> trips;
   final Map<String, String> places;
+  final Map<LegMemoryKey, int> legMemories;
 
   static const maxEntries = 10000;
   static const maxBytes = 10 * 1024 * 1024;
+  static const backupSchemaVersion = 2;
 
   /// Export refuses a payload that [parse] callers (10 MB picker limit) could
   /// not restore, so a backup is never silently unrestorable.
   String exportJson({int maxEntries = TripSnapshot.maxEntries}) {
-    if (trips.length > maxEntries || places.length > maxEntries) {
+    if (trips.length > maxEntries ||
+        places.length > maxEntries ||
+        legMemories.length > maxEntries) {
       throw const FormatException('Backup exceeds entry limit');
     }
     final json = jsonEncode({
-      'schemaVersion': TripStore.schemaVersion,
+      'schemaVersion': backupSchemaVersion,
       'trips': {for (final e in trips.entries) e.key: encodeTrip(e.value)},
       'places': places,
+      'legMemories': [
+        for (final entry in legMemories.entries)
+          {
+            'fromPlaceId': entry.key.fromPlaceId,
+            'toPlaceId': entry.key.toPlaceId,
+            'mode': entry.key.mode.name,
+            'minutes': entry.value,
+          },
+      ],
     });
     if (utf8.encode(json).length > maxBytes) {
       throw const FormatException('Backup exceeds 10 MB; delete entries first');
@@ -213,19 +340,47 @@ class TripSnapshot {
   static TripSnapshot parse(String text) {
     final value = jsonDecode(text);
     final root = _object(value);
-    if (root['schemaVersion'] != TripStore.schemaVersion) {
+    final version = root['schemaVersion'];
+    if (version != 1 && version != backupSchemaVersion) {
       throw const FormatException('Unsupported backup schemaVersion');
     }
     final rawTrips = _object(root['trips']);
     final rawPlaces = _object(root['places']);
+    final rawMemories = root['legMemories'];
+    if (rawMemories != null &&
+        (rawMemories is! List || rawMemories.length > maxEntries)) {
+      throw const FormatException('Invalid remembered travel times');
+    }
     if (rawTrips.length > maxEntries || rawPlaces.length > maxEntries) {
       throw const FormatException('Backup exceeds entry limit');
+    }
+    final memories = <LegMemoryKey, int>{};
+    for (final raw in rawMemories as List? ?? <Object?>[]) {
+      final row = _object(raw);
+      final key = _decodeLegMemory(row);
+      if (memories.containsKey(key)) {
+        throw const FormatException('Duplicate remembered travel time');
+      }
+      memories[key] = _int(row['minutes']);
     }
     return TripSnapshot(
       {for (final e in rawTrips.entries) e.key: decodeTrip(e.value)},
       {for (final e in rawPlaces.entries) e.key: _string(e.value)},
+      memories,
     );
   }
+}
+
+LegMemoryKey _decodeLegMemory(Map<String, dynamic> row) {
+  final mode = TravelMode.values
+      .where((value) => value.name == row['mode'])
+      .firstOrNull;
+  if (mode == null) throw const FormatException('Invalid travel mode');
+  return LegMemoryKey(
+    fromPlaceId: _string(row['fromPlaceId']),
+    toPlaceId: _string(row['toPlaceId']),
+    mode: mode,
+  );
 }
 
 void _id(String id) {
