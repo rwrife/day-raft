@@ -295,41 +295,50 @@ void main() {
     expect(after.places.length, before.places.length);
   });
 
-  test('import replace clears prior state; import merge preserves local on collision', () async {
-    await store.saveTrip('shared-id', sampleTrip());
-    await store.savePlace('shared-p', 'Old Place');
-    await store.savePlace('local-only', 'Stays On Merge');
+  test(
+    'import replace clears prior state; import merge preserves local on collision',
+    () async {
+      await store.saveTrip('shared-id', sampleTrip());
+      await store.savePlace('shared-p', 'Old Place');
+      await store.savePlace('local-only', 'Stays On Merge');
 
-    final incomingTrip = Trip(
-      start: DateTime.utc(2026, 10, 25, 8, 0),
-      end: DateTime.utc(2026, 10, 25, 12, 0),
-      stops: [const Stop(name: 'New Destination', dwellMinutes: 45)],
-    );
-    final incoming = TripSnapshot(
-      {'shared-id': incomingTrip, 'new-id': incomingTrip},
-      {'shared-p': 'Incoming Place', 'incoming-only': 'New Place'},
-    );
+      final incomingTrip = Trip(
+        start: DateTime.utc(2026, 10, 25, 8, 0),
+        end: DateTime.utc(2026, 10, 25, 12, 0),
+        stops: [const Stop(name: 'New Destination', dwellMinutes: 45)],
+      );
+      final incoming = TripSnapshot(
+        {'shared-id': incomingTrip, 'new-id': incomingTrip},
+        {'shared-p': 'Incoming Place', 'incoming-only': 'New Place'},
+      );
 
-    // Merge: preserve local collisions
-    await store.import(incoming, replace: false);
-    var current = await store.snapshot();
-    expect(current.places['shared-p'], 'Old Place'); // collision preserved
-    expect(current.places['local-only'], 'Stays On Merge');
-    expect(current.places['incoming-only'], 'New Place'); // new place inserted
-    expect(current.trips['shared-id']!.stops.first.name, 'Pike Place'); // kept
-    expect(
-      current.trips['new-id']!.stops.first.name,
-      'New Destination',
-    ); // added
+      // Merge: preserve local collisions
+      await store.import(incoming, replace: false);
+      var current = await store.snapshot();
+      expect(current.places['shared-p'], 'Old Place'); // collision preserved
+      expect(current.places['local-only'], 'Stays On Merge');
+      expect(
+        current.places['incoming-only'],
+        'New Place',
+      ); // new place inserted
+      expect(
+        current.trips['shared-id']!.stops.first.name,
+        'Pike Place',
+      ); // kept
+      expect(
+        current.trips['new-id']!.stops.first.name,
+        'New Destination',
+      ); // added
 
-    // Replace: wipes previous local data completely
-    await store.import(incoming, replace: true);
-    current = await store.snapshot();
-    expect(current.places['local-only'], isNull); // wiped
-    expect(current.places['shared-p'], 'Incoming Place'); // replaced
-    expect(current.places['incoming-only'], 'New Place');
-    expect(current.trips['shared-id']!.stops.first.name, 'New Destination');
-  });
+      // Replace: wipes previous local data completely
+      await store.import(incoming, replace: true);
+      current = await store.snapshot();
+      expect(current.places['local-only'], isNull); // wiped
+      expect(current.places['shared-p'], 'Incoming Place'); // replaced
+      expect(current.places['incoming-only'], 'New Place');
+      expect(current.trips['shared-id']!.stops.first.name, 'New Destination');
+    },
+  );
 
   test('v1 database migrates forward without losing rows', () async {
     final path = '${tempDir.path}${Platform.pathSeparator}fixture.db';
