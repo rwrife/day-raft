@@ -772,9 +772,9 @@ void main() {
       expect(restored.title, 'Trip');
       expect(restored.stops.single.roughCost, 7);
       expect(
-        TripSnapshot.parse((await store.snapshot()).exportJson())
-            .trips['a']!
-            .title,
+        TripSnapshot.parse(
+          (await store.snapshot()).exportJson(),
+        ).trips['a']!.title,
         'Trip',
       );
       await store.deleteTrip('a');

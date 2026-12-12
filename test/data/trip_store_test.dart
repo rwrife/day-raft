@@ -334,8 +334,9 @@ void main() {
       throwsFormatException,
     );
     expect(
-      TripSnapshot.parse('{"schemaVersion": 1, "trips": {}, "places": {}}')
-          .legMemories,
+      TripSnapshot.parse(
+        '{"schemaVersion": 1, "trips": {}, "places": {}}',
+      ).legMemories,
       isEmpty,
     );
 
