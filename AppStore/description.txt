@@ -1,5 +1,5 @@
-Day Raft helps plan one day out without an account or connection. Put stops in order, enter rough travel and visit times, and save the plan on your phone, tablet, or Windows desktop. A schedule and overrun view is still in development.
+Day Raft helps you plan a day out offline, without an account or location tracking. Create an ordered itinerary of stops, set visit times and fixed anchors, and see an estimated timeline with tight-schedule and overrun warnings.
 
-Available features: create, edit, delete, and reorder ordered trips and stops; enter rough travel minutes, dwell, notes, rough cost, opening-hour notes, and fixed anchors; save locally and export/import JSON. Travel and opening-hour details are entered by you, not calculated from traffic or transit services. No location tracking, map integration, accounts, ads, or analytics.
+Save places and reuse them on later trips. Travel times are your estimates: Day Raft can remember a duration for a saved place-to-place leg and travel mode, and lets you change it. Save alternative plans for the same day and compare their total duration and overrun. On the day, mark stops done, skipped, or late and record actual times.
 
-Day Raft is under development. Timeline/overrun views, day-of actuals, saved places, and plan comparison are planned and not yet available.
+Trips, places, and remembered travel times stay on this device. Export or import a JSON backup when you choose. Opening-hour notes and travel times are user-entered; Day Raft does not use maps, routing, traffic, transit schedules, or live location. No accounts, cloud sync, ads, or analytics.
