@@ -20,8 +20,9 @@ toolchain.json   # pinned toolchain + identifier contract
 ```
 
 - `ScheduleEngine` (pure): inputs = start time, ordered stops (dwell minutes, optional open/close window, optional fixed anchor), legs (mode + rough minutes); outputs = arrival/departure per stop, cumulative slack, `Verdict { onTrack | tight | overrun(minutes) }`, and per-anchor feasibility. No Flutter imports in `lib/domain` — enforced by a test that scans imports.
-- Persistence: sqflite database in app documents; export/import is a versioned JSON document (`schemaVersion` field, forward-migrating reader). Atomic write via temp file + rename.
-- Travel-time memory: user-entered minutes per (place A, place B, mode) triple, suggested on repeat legs. Never derived from network sources.
+- Persistence: sqflite database in app documents; export/import is a versioned JSON document (`schemaVersion` field, forward-migrating reader). Atomic write via temp file + rename. Backup schema v2 adds leg memories and continues reading v1 backups.
+- Travel-time memory: user-entered minutes keyed by the directed (saved place A, saved place B, mode) tuple, suggested on repeat legs and editable by the user. Never derived from network sources.
+- Plan comparison: store alternative plans as independent trips on the same calendar day; compare total duration and overrun without sharing mutable stop lists.
 
 ## Technology choices
 

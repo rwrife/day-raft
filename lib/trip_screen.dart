@@ -41,9 +41,8 @@ Widget _field(
 
 // No UTC conversion: user enters wall-clock times for this offline day.
 DateTime _date(String text) {
-  final match = RegExp(
-    r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$',
-  ).firstMatch(text.trim());
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$')
+      .firstMatch(text.trim());
   if (match == null) throw const FormatException('Use yyyy-MM-dd HH:mm');
   final parts = [for (var i = 1; i <= 5; i++) int.parse(match.group(i)!)];
   final date = DateTime(parts[0], parts[1], parts[2], parts[3], parts[4]);
@@ -83,6 +82,8 @@ class _TripScreenState extends State<TripScreen> {
   TripStore? store;
   TripSnapshot? snapshot;
   String? error;
+  String? compareSourceId;
+  String? compareMessage;
   bool busy = false;
 
   @override
@@ -120,6 +121,11 @@ class _TripScreenState extends State<TripScreen> {
         setState(() {
           snapshot = next;
           error = null;
+          if (compareSourceId != null &&
+              !next.trips.containsKey(compareSourceId)) {
+            compareSourceId = null;
+            compareMessage = null;
+          }
         });
       }
     } catch (e) {
@@ -166,6 +172,51 @@ class _TripScreenState extends State<TripScreen> {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  Future<void> _compare(String id) async {
+    final firstId = compareSourceId;
+    if (firstId == null) {
+      setState(() {
+        compareSourceId = id;
+        compareMessage = 'Choose another trip from the same day to compare.';
+      });
+      return;
+    }
+    if (firstId == id) {
+      setState(() {
+        compareSourceId = null;
+        compareMessage = 'Plan comparison canceled.';
+      });
+      return;
+    }
+    final first = snapshot!.trips[firstId]!;
+    final second = snapshot!.trips[id]!;
+    if (!_sameDay(first.start, second.start)) {
+      setState(
+        () => compareMessage = 'Compare variants from the same calendar day.',
+      );
+      return;
+    }
+    setState(() {
+      compareSourceId = null;
+      compareMessage = null;
+    });
+    await Navigator.push(
+      context,
+      _page(
+        PlanCompareScreen(
+          firstLabel: first.title.isEmpty ? 'Untitled trip' : first.title,
+          secondLabel: second.title.isEmpty ? 'Untitled trip' : second.title,
+          comparison: PlanComparison(first, second),
+        ),
+      ),
+    );
+  }
+
+  bool _sameDay(DateTime first, DateTime second) =>
+      first.year == second.year &&
+      first.month == second.month &&
+      first.day == second.day;
 
   Widget _desktopCommandBar() {
     return Padding(
@@ -235,6 +286,11 @@ class _TripScreenState extends State<TripScreen> {
           children: [
             _button('Edit', () => _edit(id, trip), key: Key('edit-$id')),
             _button('Delete', () => _delete(id)),
+            _button(
+              'Compare variant',
+              () => _compare(id),
+              key: Key('compare-$id'),
+            ),
           ],
         ),
         const Divider(),
@@ -275,6 +331,8 @@ class _TripScreenState extends State<TripScreen> {
               const Text('Opening local trips…'),
             if (error != null)
               Text('Error: $error', key: const Key('trip-error')),
+            if (compareMessage != null)
+              Text(compareMessage!, key: const Key('compare-message')),
             if (snapshot != null && snapshot!.trips.isEmpty)
               const Text('No trips yet. Create one to plan your day.'),
             for (final entry
@@ -383,6 +441,125 @@ class _TripScreenState extends State<TripScreen> {
   }
 }
 
+class PlanCompareScreen extends StatelessWidget {
+  const PlanCompareScreen({
+    super.key,
+    required this.firstLabel,
+    required this.secondLabel,
+    required this.comparison,
+  });
+
+  final String firstLabel;
+  final String secondLabel;
+  final PlanComparison comparison;
+
+  static String _duration(int minutes) => '${minutes ~/ 60}h ${minutes % 60}m';
+
+  static String _difference(int minutes) =>
+      '${minutes > 0 ? '+' : ''}$minutes min';
+
+  Widget _variant(
+    BuildContext context,
+    String label,
+    Schedule schedule,
+    int duration,
+  ) {
+    final surface = isIOS
+        ? CupertinoTheme.of(context).barBackgroundColor
+        : isWindows
+        ? fluent.FluentTheme.of(context)
+              .resources
+              .cardBackgroundFillColorDefault
+        : Theme.of(context).colorScheme.surfaceContainerLow;
+    return Container(
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border.all(color: Theme.of(context).dividerColor),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text('Total duration: ${_duration(duration)}'),
+          Text('Overrun: ${schedule.overrunMinutes} min'),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final firstSchedule = comparison.firstSchedule;
+    final secondSchedule = comparison.secondSchedule;
+    final firstDuration = comparison.firstDurationMinutes;
+    final secondDuration = comparison.secondDurationMinutes;
+    return AdaptiveShell(
+      title: 'Compare plans',
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = isWindows || constraints.maxWidth >= 700;
+          final first = _variant(
+            context,
+            firstLabel,
+            firstSchedule,
+            firstDuration,
+          );
+          final second = _variant(
+            context,
+            secondLabel,
+            secondSchedule,
+            secondDuration,
+          );
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1000),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (wide)
+                      Row(
+                        key: const Key('compare-layout-wide'),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: first),
+                          const SizedBox(width: 16),
+                          Expanded(child: second),
+                        ],
+                      )
+                    else ...[
+                      Column(
+                        key: const Key('compare-layout-narrow'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [first, const SizedBox(height: 12), second],
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    Text(
+                      'Total duration difference (B - A): '
+                      '${_difference(comparison.durationDifferenceMinutes)}',
+                      key: const Key('compare-duration-difference'),
+                    ),
+                    Text(
+                      'Overrun difference (B - A): '
+                      '${_difference(comparison.overrunDifferenceMinutes)}',
+                      key: const Key('compare-overrun-difference'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 // Right-click and keyboard-accessible More actions share the same native menu.
 class DesktopTripMenu extends StatefulWidget {
   const DesktopTripMenu({
@@ -442,9 +619,9 @@ class _DesktopTripMenuState extends State<DesktopTripMenu> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: hovered
-                ? fluent.FluentTheme.of(
-                    context,
-                  ).resources.subtleFillColorSecondary
+                ? fluent.FluentTheme.of(context)
+                      .resources
+                      .subtleFillColorSecondary
                 : null,
             borderRadius: BorderRadius.circular(6),
           ),
@@ -474,6 +651,7 @@ class _StopDraft {
       dwell = TextEditingController(text: '${stop?.dwellMinutes ?? 30}'),
       cost = TextEditingController(text: '${stop?.roughCost ?? 0}'),
       notes = TextEditingController(text: stop?.notes ?? ''),
+      placeId = stop?.placeId,
       mode = stop?.leg?.mode ?? TravelMode.walk,
       travel = TextEditingController(text: '${stop?.leg?.minutes ?? 0}'),
       anchor = TextEditingController(
@@ -514,6 +692,7 @@ class _StopDraft {
       closed,
       actualArrival,
       actualDeparture;
+  String? placeId;
   TravelMode mode;
   StopStatus? actualStatus;
 
@@ -576,6 +755,7 @@ class _StopDraft {
     return Stop(
       name: name.text.trim(),
       dwellMinutes: _minutes(dwell.text, 'Dwell', positive: true),
+      placeId: placeId,
       roughCost: _minutes(cost.text, 'Rough cost'),
       notes: notes.text,
       actual: actual,
@@ -622,7 +802,10 @@ class TripEditor extends StatefulWidget {
 class _TripEditorState extends State<TripEditor> {
   late final TextEditingController title, start, end;
   late final List<_StopDraft> stops;
+  Map<String, String> places = {};
+  final Map<int, int> rememberedMinutes = {};
   String? error;
+  String? placeError;
   bool saving = false;
 
   @override
@@ -643,6 +826,7 @@ class _TripEditorState extends State<TripEditor> {
     stops = [
       for (final stop in widget.trip?.stops ?? <Stop>[]) _StopDraft(stop),
     ];
+    _loadPlaces();
   }
 
   @override
@@ -685,6 +869,175 @@ class _TripEditorState extends State<TripEditor> {
     }
   }
 
+  Future<void> _loadPlaces() async {
+    try {
+      final next = await widget.store.snapshot();
+      if (mounted) {
+        setState(() {
+          places = Map.of(next.places);
+          placeError = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => placeError = 'Saved places unavailable: $e');
+    }
+  }
+
+  Future<void> _selectSavedPlace(int index) async {
+    if (places.isEmpty) {
+      setState(() => placeError = 'Save a place first, then choose it here.');
+      return;
+    }
+    final selected = await showAdaptivePrompt<String>(
+      context,
+      (context) => AdaptiveDialog(
+        title: 'Choose a saved place',
+        content: SizedBox(
+          width: 360,
+          height: 280,
+          child: ListView(
+            children: [
+              for (final entry in places.entries)
+                AdaptiveButton(
+                  key: Key('select-place-${entry.key}'),
+                  label: entry.value,
+                  onPressed: () => Navigator.pop(context, entry.key),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          AdaptiveButton(
+            label: 'Cancel',
+            onPressed: () => Navigator.pop(context),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final stop = stops[index];
+    setState(() {
+      stop.placeId = selected;
+      stop.name.text = places[selected]!;
+      placeError = null;
+    });
+    await _refreshAdjacentMemories(index);
+  }
+
+  Future<void> _savePlace(int index) async {
+    final stop = stops[index];
+    final name = stop.name.text.trim();
+    if (name.isEmpty) {
+      setState(() => placeError = 'Enter a stop name before saving it.');
+      return;
+    }
+    try {
+      var id = stop.placeId;
+      id ??= places.entries
+          .where(
+            (entry) => entry.value.trim().toLowerCase() == name.toLowerCase(),
+          )
+          .firstOrNull
+          ?.key;
+      if (id == null) {
+        final base = DateTime.now().microsecondsSinceEpoch.toString();
+        id = base;
+        var suffix = 1;
+        while (places.containsKey(id)) {
+          id = '$base-$suffix';
+          suffix++;
+        }
+      }
+      if (id == null) throw StateError('Could not create a saved place ID');
+      final savedId = id;
+      await widget.store.savePlace(savedId, name);
+      if (!mounted) return;
+      setState(() {
+        stop.placeId = savedId;
+        places[savedId] = name;
+        placeError = null;
+      });
+      await _refreshAdjacentMemories(index);
+    } catch (e) {
+      if (mounted) setState(() => placeError = '$e');
+    }
+  }
+
+  Future<void> _loadRememberedMinutes(int index) async {
+    if (index == 0 ||
+        stops[index - 1].placeId == null ||
+        stops[index].placeId == null) {
+      if (mounted) setState(() => rememberedMinutes.remove(index));
+      return;
+    }
+    try {
+      final minutes = await widget.store.legMemory(
+        LegMemoryKey(
+          fromPlaceId: stops[index - 1].placeId!,
+          toPlaceId: stops[index].placeId!,
+          mode: stops[index].mode,
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          if (minutes == null) {
+            rememberedMinutes.remove(index);
+          } else {
+            rememberedMinutes[index] = minutes;
+          }
+          placeError = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => placeError = '$e');
+    }
+  }
+
+  Future<void> _refreshAdjacentMemories(int index) async {
+    await _loadRememberedMinutes(index);
+    if (index + 1 < stops.length) {
+      await _loadRememberedMinutes(index + 1);
+    }
+  }
+
+  Future<void> _refreshRememberedMinutes() async {
+    if (mounted) setState(() => rememberedMinutes.clear());
+    for (var i = 0; i < stops.length; i++) {
+      await _loadRememberedMinutes(i);
+    }
+  }
+
+  Future<void> _saveRememberedMinutes(int index) async {
+    if (index == 0 ||
+        stops[index - 1].placeId == null ||
+        stops[index].placeId == null) {
+      return;
+    }
+    try {
+      final key = LegMemoryKey(
+        fromPlaceId: stops[index - 1].placeId!,
+        toPlaceId: stops[index].placeId!,
+        mode: stops[index].mode,
+      );
+      final minutes = _minutes(stops[index].travel.text, 'Travel');
+      await widget.store.saveLegMemory(key, minutes);
+      if (mounted) {
+        setState(() {
+          rememberedMinutes[index] = minutes;
+          placeError = 'Saved $minutes minutes for this leg.';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => placeError = '$e');
+    }
+  }
+
+  void _useRememberedMinutes(int index) {
+    final minutes = rememberedMinutes[index];
+    if (minutes == null) return;
+    setState(() => stops[index].travel.text = '$minutes');
+  }
+
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: isWindows
@@ -720,6 +1073,8 @@ class _TripEditorState extends State<TripEditor> {
                 const Text(
                   'Local clock times. For overnight trips, enter next-day end date.',
                 ),
+                if (placeError != null)
+                  Text(placeError!, key: const Key('place-error')),
                 for (var i = 0; i < stops.length; i++) _stopFields(i),
                 _button(
                   'Add stop',
@@ -766,27 +1121,60 @@ class _TripEditorState extends State<TripEditor> {
                 'Move up stop ${index + 1}',
                 index == 0
                     ? null
-                    : () => setState(() {
-                        final item = stops.removeAt(index);
-                        stops.insert(index - 1, item);
-                      }),
+                    : () {
+                        setState(() {
+                          final item = stops.removeAt(index);
+                          stops.insert(index - 1, item);
+                        });
+                        _refreshRememberedMinutes();
+                      },
               ),
               _button(
                 'Move down stop ${index + 1}',
                 index == stops.length - 1
                     ? null
-                    : () => setState(() {
-                        final item = stops.removeAt(index);
-                        stops.insert(index + 1, item);
-                      }),
+                    : () {
+                        setState(() {
+                          final item = stops.removeAt(index);
+                          stops.insert(index + 1, item);
+                        });
+                        _refreshRememberedMinutes();
+                      },
               ),
-              _button(
-                'Remove stop ${index + 1}',
-                () => setState(() => stops.removeAt(index).dispose()),
-              ),
+              _button('Remove stop ${index + 1}', () {
+                setState(() => stops.removeAt(index).dispose());
+                rememberedMinutes.remove(index);
+                _refreshRememberedMinutes();
+              }),
             ],
           ),
           _field('Stop name', stop.name, key: Key('stop-name-$index')),
+          Text(
+            stop.placeId == null
+                ? 'Not linked to a saved place'
+                : 'Saved place: ${places[stop.placeId] ?? stop.name}',
+          ),
+          Wrap(
+            children: [
+              _button(
+                'Choose saved place',
+                () => _selectSavedPlace(index),
+                key: Key('pick-place-$index'),
+              ),
+              _button(
+                'Save as saved place',
+                () => _savePlace(index),
+                key: Key('save-place-$index'),
+              ),
+              if (stop.placeId != null)
+                _button('Unlink saved place', () {
+                  setState(() {
+                    stop.placeId = null;
+                  });
+                  _refreshAdjacentMemories(index);
+                }),
+            ],
+          ),
           _field(
             'Dwell minutes',
             stop.dwell,
@@ -803,14 +1191,33 @@ class _TripEditorState extends State<TripEditor> {
           Wrap(
             children: [
               for (final mode in TravelMode.values)
-                _button(mode.name, () => setState(() => stop.mode = mode)),
+                _button(mode.name, () {
+                  setState(() => stop.mode = mode);
+                  _loadRememberedMinutes(index);
+                }),
             ],
           ),
           _field(
             'Travel minutes to this stop',
             stop.travel,
+            key: Key('travel-minutes-$index'),
             keyboard: TextInputType.number,
           ),
+          if (index > 0 &&
+              stops[index - 1].placeId != null &&
+              stop.placeId != null) ...[
+            if (rememberedMinutes.containsKey(index))
+              _button(
+                'Use remembered travel: ${rememberedMinutes[index]} min',
+                () => _useRememberedMinutes(index),
+                key: Key('use-memory-$index'),
+              ),
+            _button(
+              'Save travel memory',
+              () => _saveRememberedMinutes(index),
+              key: Key('save-memory-$index'),
+            ),
+          ],
           _field('Fixed arrival (yyyy-MM-dd HH:mm; optional)', stop.anchor),
           _field('Opens (HH:mm; optional)', stop.opens),
           _field('Closes (HH:mm; optional)', stop.closes),

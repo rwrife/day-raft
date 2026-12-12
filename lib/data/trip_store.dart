@@ -424,6 +424,7 @@ Map<String, dynamic> encodeTrip(Trip trip) => {
       {
         'name': stop.name,
         'dwellMinutes': stop.dwellMinutes,
+        'placeId': stop.placeId,
         'notes': stop.notes,
         'roughCost': stop.roughCost,
         'anchor': stop.anchor?.toIso8601String(),
@@ -500,6 +501,7 @@ Stop _decodeStop(Map<String, dynamic> row) {
   return Stop(
     name: _string(row['name']),
     dwellMinutes: _int(row['dwellMinutes']),
+    placeId: row['placeId'] == null ? null : _string(row['placeId']),
     notes: _string(row['notes']),
     roughCost: row['roughCost'] == null ? 0 : _int(row['roughCost']),
     anchor: row['anchor'] == null ? null : _date(row['anchor']),

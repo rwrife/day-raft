@@ -59,6 +59,7 @@ class Stop {
   const Stop({
     required this.name,
     required this.dwellMinutes,
+    this.placeId,
     this.leg,
     this.anchor,
     this.opening,
@@ -69,6 +70,7 @@ class Stop {
 
   final String name;
   final int dwellMinutes;
+  final String? placeId;
 
   /// User-entered rough cost in whole currency units, no exchange conversion.
   final int roughCost;
@@ -94,6 +96,25 @@ class Trip {
   final DateTime start;
   final DateTime end;
   final List<Stop> stops;
+}
+
+class PlanComparison {
+  const PlanComparison(this.first, this.second);
+
+  final Trip first;
+  final Trip second;
+
+  Schedule get firstSchedule => const ScheduleEngine().calculate(first);
+  Schedule get secondSchedule => const ScheduleEngine().calculate(second);
+
+  int get firstDurationMinutes =>
+      firstSchedule.end.difference(first.start).inMinutes;
+  int get secondDurationMinutes =>
+      secondSchedule.end.difference(second.start).inMinutes;
+  int get durationDifferenceMinutes =>
+      secondDurationMinutes - firstDurationMinutes;
+  int get overrunDifferenceMinutes =>
+      secondSchedule.overrunMinutes - firstSchedule.overrunMinutes;
 }
 
 enum ConflictKind { missedAnchor, closedDay, outsideOpeningHours }

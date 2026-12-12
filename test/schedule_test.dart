@@ -27,6 +27,30 @@ void main() {
     expect(one.overrunMinutes, 0);
   });
 
+  test('plan comparison reports independent duration and overrun deltas', () {
+    final comparison = PlanComparison(
+      Trip(
+        title: 'Dry plan',
+        start: at(21, 9),
+        end: at(21, 10),
+        stops: const [Stop(name: 'Cafe', dwellMinutes: 30)],
+      ),
+      Trip(
+        title: 'Rain plan',
+        start: at(21, 9),
+        end: at(21, 10),
+        stops: const [Stop(name: 'Museum', dwellMinutes: 75)],
+      ),
+    );
+
+    expect(comparison.firstDurationMinutes, 30);
+    expect(comparison.secondDurationMinutes, 75);
+    expect(comparison.durationDifferenceMinutes, 45);
+    expect(comparison.overrunDifferenceMinutes, 15);
+    expect(comparison.first.stops.single.name, 'Cafe');
+    expect(comparison.second.stops.single.name, 'Museum');
+  });
+
   test('overnight schedule records per-stop slack and overrun', () {
     final result = engine.calculate(
       Trip(
@@ -346,9 +370,9 @@ void main() {
       'lib/domain',
     ).listSync(recursive: true).whereType<File>()) {
       for (final line in file.readAsStringSync().split('\n')) {
-        final uri = RegExp(
-          r'''^\s*import\s+['"]([^'"]+)['"]''',
-        ).firstMatch(line)?.group(1);
+        final uri = RegExp(r'''^\s*import\s+['"]([^'"]+)['"]''')
+            .firstMatch(line)
+            ?.group(1);
         if (uri == null) continue;
         expect(uri, isNot(startsWith('package:flutter')), reason: file.path);
         expect(uri, isNot(startsWith('dart:ui')), reason: file.path);

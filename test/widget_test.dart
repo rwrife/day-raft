@@ -31,6 +31,20 @@ void main() {
   late Database db;
   setUp(() async {
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+    await db.execute(
+      'CREATE TABLE trips (id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE leg_memories ('
+      'from_place_id TEXT NOT NULL, '
+      'to_place_id TEXT NOT NULL, '
+      'mode TEXT NOT NULL, '
+      'minutes INTEGER NOT NULL, '
+      'PRIMARY KEY (from_place_id, to_place_id, mode))',
+    );
   });
   tearDown(() async {
     await db.close();
@@ -80,6 +94,182 @@ void main() {
           .text,
       'Museum',
     );
+  });
+
+  testWidgets('editor applies and overrides remembered travel time', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final store = TripStore(db);
+    await store.savePlace('harbor', 'Harbor');
+    await store.savePlace('museum', 'Museum');
+    const key = LegMemoryKey(
+      fromPlaceId: 'harbor',
+      toPlaceId: 'museum',
+      mode: TravelMode.walk,
+    );
+    await store.saveLegMemory(key, 25);
+    final trip = Trip(
+      title: 'Day out',
+      start: DateTime(2026, 10, 25, 9),
+      end: DateTime(2026, 10, 25, 12),
+      stops: const [
+        Stop(name: 'Start', dwellMinutes: 30),
+        Stop(
+          name: 'Next stop',
+          dwellMinutes: 30,
+          leg: Leg(mode: TravelMode.walk, minutes: 0),
+        ),
+      ],
+    );
+    tester.view.physicalSize = const Size(500, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TripEditor(store: store, id: 'day', trip: trip),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('pick-place-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('select-place-harbor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pick-place-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('select-place-museum')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('use-memory-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('use-memory-1')));
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('travel-minutes-1')))
+          .controller!
+          .text,
+      '25',
+    );
+    await tester.enterText(find.byKey(const Key('travel-minutes-1')), '40');
+    await tester.tap(find.byKey(const Key('save-memory-1')));
+    await tester.pumpAndSettle();
+    expect(await store.legMemory(key), 40);
+  });
+
+  testWidgets('editor saves a new stop as a reusable place', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final store = TripStore(db);
+    tester.view.physicalSize = const Size(500, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: TripEditor(store: store)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('trip-title')), 'A day out');
+    await tester.tap(find.byKey(const Key('add-stop')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('stop-name-0')), 'Library');
+    await tester.tap(find.byKey(const Key('save-place-0')));
+    await tester.pumpAndSettle();
+
+    expect((await store.snapshot()).places.values, contains('Library'));
+  });
+
+  testWidgets('trip list opens comparison for two same-day variants', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final first = Trip(
+      title: 'Sunny plan',
+      start: DateTime(2026, 10, 25, 9),
+      end: DateTime(2026, 10, 25, 12),
+      stops: const [Stop(name: 'Park', dwellMinutes: 30)],
+    );
+    final second = Trip(
+      title: 'Rain plan',
+      start: first.start,
+      end: first.end,
+      stops: const [Stop(name: 'Museum', dwellMinutes: 90)],
+    );
+    final store = _FixedSnapshotStore(
+      db,
+      TripSnapshot({'sunny': first, 'rain': second}, {}),
+    );
+    await tester.pumpWidget(MaterialApp(home: TripScreen(store: store)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('compare-sunny')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('compare-rain')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Compare plans'), findsOneWidget);
+    expect(
+      find.byKey(const Key('compare-duration-difference')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('plan comparison stacks on phone and splits on desktop', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final first = Trip(
+      start: DateTime(2026, 10, 25, 9),
+      end: DateTime(2026, 10, 25, 12),
+      stops: const [Stop(name: 'Park', dwellMinutes: 30)],
+    );
+    final second = Trip(
+      start: first.start,
+      end: first.end,
+      stops: const [Stop(name: 'Museum', dwellMinutes: 90)],
+    );
+
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpWidget(
+      DayRaftApp(
+        home: PlanCompareScreen(
+          firstLabel: 'Park plan',
+          secondLabel: 'Museum plan',
+          comparison: PlanComparison(first, second),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('compare-layout-narrow')), findsOneWidget);
+    expect(
+      find.text('Total duration difference (B - A): +60 min'),
+      findsOneWidget,
+    );
+    expect(find.text('Overrun difference (B - A): 0 min'), findsOneWidget);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    tester.view.physicalSize = const Size(1200, 800);
+    await tester.pumpWidget(
+      DayRaftApp(
+        home: PlanCompareScreen(
+          firstLabel: 'Park plan',
+          secondLabel: 'Museum plan',
+          comparison: PlanComparison(first, second),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('compare-layout-wide')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('invalid local date stays in editor without writing', (
@@ -582,9 +772,9 @@ void main() {
       expect(restored.title, 'Trip');
       expect(restored.stops.single.roughCost, 7);
       expect(
-        TripSnapshot.parse(
-          (await store.snapshot()).exportJson(),
-        ).trips['a']!.title,
+        TripSnapshot.parse((await store.snapshot()).exportJson())
+            .trips['a']!
+            .title,
         'Trip',
       );
       await store.deleteTrip('a');

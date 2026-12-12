@@ -22,6 +22,7 @@ void main() {
       Stop(
         name: 'Pike Place',
         dwellMinutes: 60,
+        placeId: 'pike-place',
         leg: const Leg(mode: TravelMode.walk, minutes: 15),
         anchor: DateTime.utc(2026, 10, 24, 10, 0),
         opening: const OpeningNote(
@@ -86,6 +87,7 @@ void main() {
     expect(storedTrip.end, trip.end);
     expect(storedTrip.stops.length, 2);
     expect(storedTrip.stops.first.name, 'Pike Place');
+    expect(storedTrip.stops.first.placeId, 'pike-place');
     expect(storedTrip.stops.first.leg?.mode, TravelMode.walk);
     expect(storedTrip.stops.first.leg?.minutes, 15);
     expect(storedTrip.stops.first.anchor, trip.stops.first.anchor);
@@ -138,6 +140,19 @@ void main() {
       expect(backup.legMemories[reverse], 31);
     },
   );
+  test('travel-memory keys do not collide on ambiguous place IDs', () {
+    const first = LegMemoryKey(
+      fromPlaceId: 'harbor:west',
+      toPlaceId: 'museum',
+      mode: TravelMode.walk,
+    );
+    const second = LegMemoryKey(
+      fromPlaceId: 'harbor',
+      toPlaceId: 'west:museum',
+      mode: TravelMode.walk,
+    );
+    expect({first: 20, second: 35}, hasLength(2));
+  });
 
   test('deleting a saved place removes associated travel memories', () async {
     await store.savePlace('a', 'Harbor');
@@ -256,6 +271,36 @@ void main() {
     await reopened.close();
   });
 
+  test('saved plan variants stay independent across restart', () async {
+    final first = Trip(
+      title: 'Sunny day',
+      start: DateTime.utc(2026, 10, 24, 9),
+      end: DateTime.utc(2026, 10, 24, 17),
+      stops: const [Stop(name: 'Park', dwellMinutes: 45)],
+    );
+    final second = Trip(
+      title: 'Rain plan',
+      start: DateTime.utc(2026, 10, 24, 9),
+      end: DateTime.utc(2026, 10, 24, 17),
+      stops: const [Stop(name: 'Museum', dwellMinutes: 90)],
+    );
+    await store.saveTrip('sunny', first);
+    await store.saveTrip('rain', second);
+
+    final path = '${tempDir.path}${Platform.pathSeparator}test.db';
+    await store.close();
+    store = await TripStore.openAt(databaseFactoryFfi, path);
+    final restored = await store.snapshot();
+    final comparison = PlanComparison(
+      restored.trips['sunny']!,
+      restored.trips['rain']!,
+    );
+    expect(restored.trips['sunny']!.stops.single.name, 'Park');
+    expect(restored.trips['rain']!.stops.single.name, 'Museum');
+    expect(comparison.durationDifferenceMinutes, 45);
+    expect(comparison.overrunDifferenceMinutes, 0);
+  });
+
   test('JSON backup roundtrips exact contents', () async {
     await store.saveTrip('t1', sampleTrip());
     await store.savePlace('p1', 'Harbor');
@@ -287,6 +332,11 @@ void main() {
         '{"schemaVersion": 1, "trips": {}, "places": {"p": 123}}',
       ),
       throwsFormatException,
+    );
+    expect(
+      TripSnapshot.parse('{"schemaVersion": 1, "trips": {}, "places": {}}')
+          .legMemories,
+      isEmpty,
     );
 
     // Existing store left untouched
