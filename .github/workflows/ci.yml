@@ -18,6 +18,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install unzip for Flutter SDK setup
+        shell: pwsh
+        run: |
+          choco install unzip --yes --no-progress
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:ChocolateyInstall 'bin')
       - uses: subosito/flutter-action@v2.23.0
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
