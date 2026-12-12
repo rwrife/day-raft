@@ -28,11 +28,12 @@ Day Raft keeps one trip a day-trip: a short ordered list of stops, a rough trave
 ## How to use
 
 1. Create a trip, set the start time, end time, and any fixed anchors (show ticket at 19:00).
-2. Add stops with name, notes, planned dwell time, and optional rough cost or opening-hour notes.
-3. Add the travel leg before each stop by rough mode (walk/transit/car/bike) and rough minutes, or pick from locally saved places.
+2. Add stops with name, notes, planned dwell time, and optional rough cost or opening-hour notes. Save or choose places to reuse them on later trips.
+3. Enter a rough travel leg before each stop. For a route between saved places, reuse its remembered minutes for the same travel mode, edit the estimate, or save the revised value.
 4. Read the timeline view: arrival/departure per stop, total time, and over/under the end time.
-5. On the day, mark stops done, skipped, or running late, then save the actual durations for next time.
-6. Export/import trip JSON for backup or sharing across devices by file.
+5. Save alternative plans as separate trips on the same calendar day, then choose **Compare variant** on each to view their total durations and overrun difference.
+6. On the day, mark stops done, skipped, or running late, then save the actual durations for next time.
+7. Export/import trip JSON for backup or sharing across devices by file.
 
 ## MVP
 
